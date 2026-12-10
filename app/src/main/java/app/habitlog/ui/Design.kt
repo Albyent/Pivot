@@ -72,6 +72,7 @@ internal fun ActionPill(
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
     active: Boolean = false,
+    trailingIcon: ImageVector? = null,
 ) {
     Surface(
         modifier = modifier.heightIn(min = 36.dp),
@@ -87,7 +88,9 @@ internal fun ActionPill(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             if (icon != null) Icon(icon, null, Modifier.size(15.dp))
-            Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(label, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.labelMedium,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (trailingIcon != null) Icon(trailingIcon, null, Modifier.size(15.dp))
         }
     }
 }

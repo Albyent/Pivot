@@ -17,11 +17,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.CalendarToday
-import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.FileDownload
@@ -30,7 +28,6 @@ import androidx.compose.material.icons.outlined.NotificationsNone
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.automirrored.outlined.StickyNote2
 import androidx.compose.material.icons.outlined.Widgets
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -50,12 +47,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.habitlog.data.CheckIn
 import app.habitlog.data.LogSnapshot
-import app.habitlog.data.Task
 import app.habitlog.model.HabitColor
 import app.habitlog.model.HabitHistory
 import app.habitlog.model.amountLabel
@@ -251,64 +246,6 @@ private fun BarChart(bars: List<Pair<String, Int>>, color: Color) {
                 }
                 Text(label, color = Ink.muted, style = MaterialTheme.typography.labelSmall, maxLines = 1)
             }
-        }
-    }
-}
-
-@Composable
-internal fun TasksScreen(
-    tasks: List<Task>,
-    now: Long,
-    onAdd: () -> Unit,
-    onEdit: (Long) -> Unit,
-    onToggle: (Long) -> Unit,
-) {
-    val open = tasks.filter { it.doneDay == null }.sortedWith(compareBy({ it.dueDay ?: Long.MAX_VALUE }, Task::id))
-    val finished = tasks.filter { it.doneDay != null }.sortedByDescending(Task::doneDay)
-    LazyColumn(contentPadding = screenPadding, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item {
-            SectionTitle("To do", Icons.Outlined.Checklist) {
-                ActionPill("New task", onAdd, icon = Icons.Outlined.Add, active = true)
-            }
-        }
-        if (open.isEmpty()) {
-            item {
-                Panel {
-                    Text(if (tasks.isEmpty()) "Add something you need to do once." else "You’re caught up.",
-                        Modifier.padding(17.dp), color = Ink.muted, style = MaterialTheme.typography.bodyMedium)
-                }
-            }
-        }
-        items(open, key = Task::id) { task -> TaskRow(task, now, { onEdit(task.id) }, { onToggle(task.id) }) }
-        if (finished.isNotEmpty()) {
-            item { SectionTitle("Completed", Icons.Outlined.Checklist) }
-            items(finished, key = Task::id) { task -> TaskRow(task, now, { onEdit(task.id) }, { onToggle(task.id) }) }
-        }
-    }
-}
-
-@Composable
-private fun TaskRow(task: Task, now: Long, onEdit: () -> Unit, onToggle: () -> Unit) {
-    val done = task.doneDay != null
-    val due = task.dueDay
-    Panel {
-        Row(Modifier.padding(start = 7.dp, end = 12.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(done, { onToggle() }, modifier = Modifier.semantics { contentDescription = task.name })
-            Column(Modifier.weight(1f).clickable(onClickLabel = "Edit task", onClick = onEdit).padding(6.dp)) {
-                Text(task.name, style = MaterialTheme.typography.titleSmall,
-                    color = if (done) Ink.muted else Ink.text,
-                    textDecoration = if (done) TextDecoration.LineThrough else null)
-                if (due != null) Text(
-                    when {
-                        due == now -> "Today"
-                        due < now && !done -> "Overdue · " + dayLabel(due)
-                        else -> dayLabel(due)
-                    },
-                    color = if (due < now && !done) Ink.danger else Ink.dim,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-            IconButton(onClick = onEdit) { Icon(Icons.Outlined.ChevronRight, "Edit ${task.name}", tint = Ink.dim) }
         }
     }
 }

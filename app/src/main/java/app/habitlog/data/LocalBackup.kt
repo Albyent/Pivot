@@ -17,7 +17,7 @@ object LocalBackup {
     suspend fun write(context: Context, uri: Uri, snapshot: LogSnapshot) = withContext(Dispatchers.IO) {
         val document = JSONObject().apply {
             put("format", "pivot-habits")
-            put("version", 1)
+            put("version", 2)
             put("habits", array(snapshot.habits) {
                 fields("id" to it.id, "name" to it.name, "color" to it.color, "icon" to it.icon,
                     "startDay" to it.startDay, "position" to it.position, "archivedDay" to it.archivedDay,
@@ -35,8 +35,12 @@ object LocalBackup {
             put("pauses", array(snapshot.pauses) {
                 fields("habitId" to it.habitId, "firstDay" to it.firstDay, "lastDay" to it.lastDay)
             })
+            put("taskCategories", array(snapshot.taskCategories) {
+                fields("id" to it.id, "name" to it.name)
+            })
             put("tasks", array(snapshot.tasks) {
-                fields("id" to it.id, "name" to it.name, "dueDay" to it.dueDay, "doneDay" to it.doneDay)
+                fields("id" to it.id, "name" to it.name, "dueDay" to it.dueDay, "doneDay" to it.doneDay,
+                    "categoryId" to it.categoryId)
             })
         }
         val bytes = document.toString(2).toByteArray(Charsets.UTF_8)
@@ -56,7 +60,8 @@ object LocalBackup {
             }
             JSONObject(output.toString(Charsets.UTF_8.name()))
         }
-        require(document.getString("format") == "pivot-habits" && document.getInt("version") == 1)
+        val version = document.getInt("version")
+        require(document.getString("format") == "pivot-habits" && version in 1..2)
         val habits = document.list("habits") {
             Habit(getLong("id").checked { it > 0 }, getString("name").checked { it.isNotBlank() && it.length <= 80 },
                 getInt("color").checked { HabitColor.containsId(it) }, getInt("icon").checked { HabitIcon.containsId(it) },
@@ -100,12 +105,23 @@ object LocalBackup {
                 require(a.lastDay < b.firstDay)
             }
         }
+        val categories = if (version == 1) emptyList() else document.list("taskCategories") {
+            TaskCategory(
+                getLong("id").checked { it > 0 },
+                getString("name").trim().checked { it.isNotEmpty() && it.length <= MAX_TASK_CATEGORY_NAME },
+            )
+        }
+        val categoryIds = categories.map(TaskCategory::id).toSet()
+        require(categoryIds.size == categories.size)
+        require(categories.distinctBy { taskCategoryKey(it.name) }.size == categories.size)
+
         val tasks = document.list("tasks") {
+            val categoryId = if (version == 1) null else longOrNull("categoryId")?.checked { it in categoryIds }
             Task(getLong("id").checked { it > 0 }, getString("name").checked { it.isNotBlank() && it.length <= 160 },
-                longOrNull("dueDay")?.day(), longOrNull("doneDay")?.day())
+                longOrNull("dueDay")?.day(), longOrNull("doneDay")?.day(), categoryId)
         }
         require(tasks.distinctBy(Task::id).size == tasks.size)
-        LogSnapshot(habits, schedules, checkIns, pauses, tasks)
+        LogSnapshot(habits, schedules, checkIns, pauses, tasks, categories)
     }
 
     private fun fields(vararg entries: Pair<String, Any?>): JSONObject = JSONObject().apply {

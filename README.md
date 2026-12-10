@@ -18,6 +18,7 @@ The debug APK is `app/build/outputs/apk/debug/app-debug.apk`. The signed APK use
 
 ## Using Pivot
 
+- In Tasks, use the category picker to filter, add, or edit categories. Toggle **Hide completed** to keep only open tasks in view.
 - In the habit editor, pick a color or search for an icon. Open **Settings → App theme** to choose System, Light, or Dark and set the accent separately.
 - Tap a habit’s check button to log today. Hold a completed checkmark to clear the check-in. Tap a heatmap cell to view or edit a dated entry.
 - Open a habit and use its options menu to edit, skip, pause, reorder, or archive it. Hold a pending check button for quick access to check-in options.

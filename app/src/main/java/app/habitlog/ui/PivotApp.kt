@@ -72,6 +72,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.habitlog.FeedbackAction
 import app.habitlog.LogViewModel
 import app.habitlog.model.AppAppearance
 import app.habitlog.model.DayState
@@ -91,7 +92,8 @@ private enum class Tab(val label: String, val icon: ImageVector) {
 
 private sealed interface Sheet {
     data class HabitForm(val id: Long?) : Sheet
-    data class TaskForm(val id: Long?) : Sheet
+    data class TaskForm(val id: Long?, val defaultCategoryId: Long? = null) : Sheet
+    data object TaskCategories : Sheet
     data class Entry(val id: Long, val day: Long) : Sheet
     data class Activity(val day: Long) : Sheet
 }
@@ -99,6 +101,7 @@ private sealed interface Sheet {
 private sealed interface Confirm {
     data class Archive(val id: Long, val name: String) : Confirm
     data class DeleteTask(val id: Long, val name: String) : Confirm
+    data class DeleteTaskCategory(val id: Long, val name: String) : Confirm
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -108,6 +111,7 @@ internal fun PivotApp(model: LogViewModel, appearance: AppAppearance, dark: Bool
     val now by model.now.collectAsStateWithLifecycle()
     val requested by model.requestedHabit.collectAsStateWithLifecycle()
     val pendingBackup by model.pendingBackup.collectAsStateWithLifecycle()
+    val showCompletedTasks by model.showCompletedTasks.collectAsStateWithLifecycle()
     val accent = appearance.accent
     val data = snapshot
     val context = LocalContext.current
@@ -117,6 +121,10 @@ internal fun PivotApp(model: LogViewModel, appearance: AppAppearance, dark: Bool
     var settings by rememberSaveable { mutableStateOf(false) }
     var showingThemePicker by rememberSaveable { mutableStateOf(false) }
     var todayOnly by rememberSaveable { mutableStateOf(false) }
+    var selectedTaskCategory by rememberSaveable { mutableStateOf<Long?>(null) }
+    val taskCategoryFilter = selectedTaskCategory?.takeIf { id ->
+        id == UNCATEGORIZED_TASKS || data?.taskCategories?.any { it.id == id } == true
+    }
     var sheet by remember { mutableStateOf<Sheet?>(null) }
     var confirm by remember { mutableStateOf<Confirm?>(null) }
     val snackbar = remember { SnackbarHostState() }
@@ -148,15 +156,24 @@ internal fun PivotApp(model: LogViewModel, appearance: AppAppearance, dark: Bool
             model.requestedHabit.value = null
         }
     }
+    LaunchedEffect(data?.taskCategories) {
+        if (data != null && taskCategoryFilter == null) selectedTaskCategory = null
+    }
     LaunchedEffect(model) {
         model.messages.collectLatest { feedback ->
-            val result = snackbar.showSnackbar(
-                feedback.text,
-                actionLabel = if (feedback.habitId != null) "Add note" else null,
-                duration = SnackbarDuration.Short,
-            )
-            if (result == SnackbarResult.ActionPerformed && feedback.habitId != null && feedback.day != null) {
-                openEntry(feedback.habitId, feedback.day)
+            val action = feedback.action
+            val actionLabel = when (action) {
+                is FeedbackAction.AddHabitNote -> "Add note"
+                is FeedbackAction.ReopenTask -> "Undo"
+                null -> null
+            }
+            val result = snackbar.showSnackbar(feedback.text, actionLabel = actionLabel, duration = SnackbarDuration.Short)
+            if (result == SnackbarResult.ActionPerformed) {
+                when (action) {
+                    is FeedbackAction.AddHabitNote -> openEntry(action.habitId, action.day)
+                    is FeedbackAction.ReopenTask -> model.setTaskCompleted(action.taskId, completed = false)
+                    null -> Unit
+                }
             }
         }
     }
@@ -254,8 +271,16 @@ internal fun PivotApp(model: LogViewModel, appearance: AppAppearance, dark: Bool
                     )
                     tab == Tab.Insights -> Insights(data, now, ::openEntry)
                     tab == Tab.Tasks -> TasksScreen(
-                        data.tasks, now, { sheet = Sheet.TaskForm(null) }, { sheet = Sheet.TaskForm(it) },
-                        { id -> model.write { toggleTask(id) } },
+                        tasks = data.tasks,
+                        categories = data.taskCategories,
+                        categoryFilter = taskCategoryFilter,
+                        showCompleted = showCompletedTasks,
+                        now = now,
+                        onCategories = { sheet = Sheet.TaskCategories },
+                        onToggleCompletedVisibility = { model.setShowCompletedTasks(!showCompletedTasks) },
+                        onAdd = { sheet = Sheet.TaskForm(null, taskCategoryFilter?.takeIf { it != UNCATEGORIZED_TASKS }) },
+                        onEdit = { sheet = Sheet.TaskForm(it) },
+                        onComplete = model::setTaskCompleted,
                     )
                     else -> Dashboard(
                         data, now, dashboardScroll, todayOnly,
@@ -297,13 +322,35 @@ internal fun PivotApp(model: LogViewModel, appearance: AppAppearance, dark: Bool
                     }
                     is Sheet.TaskForm -> {
                         val task = data.tasks.find { it.id == openSheet.id }
-                        TaskEditor(task, now, pickerContext, onSave = { name, date ->
-                            model.write { saveTask(openSheet.id, name, date) }
-                            sheet = null
-                        }, onDelete = {
-                            if (task != null) confirm = Confirm.DeleteTask(task.id, task.name)
-                        })
+                        TaskEditor(
+                            task = task,
+                            categories = data.taskCategories,
+                            defaultCategoryId = openSheet.defaultCategoryId,
+                            now = now,
+                            pickerContext = pickerContext,
+                            onSave = { name, date, categoryId ->
+                                val outsideFilter = taskCategoryFilter != null &&
+                                    taskCategoryFilter != (categoryId ?: UNCATEGORIZED_TASKS)
+                                val message = if (outsideFilter) "Task saved" else null
+                                model.write(message) { saveTask(openSheet.id, name, date, categoryId) }
+                                sheet = null
+                            },
+                            onCreateCategory = { name, onResult -> model.saveTaskCategory(null, name, onResult) },
+                            onDelete = { if (task != null) confirm = Confirm.DeleteTask(task.id, task.name) },
+                        )
                     }
+                    Sheet.TaskCategories -> TaskCategoriesSheet(
+                        categories = data.taskCategories,
+                        selected = taskCategoryFilter,
+                        onSelect = {
+                            if (sheet == Sheet.TaskCategories) {
+                                selectedTaskCategory = it
+                                sheet = null
+                            }
+                        },
+                        onSave = model::saveTaskCategory,
+                        onDelete = { confirm = Confirm.DeleteTaskCategory(it.id, it.name) },
+                    )
                     is Sheet.Entry -> {
                         val history = data.histories.find { it.habit.id == openSheet.id }
                         if (history != null && history.isActive(openSheet.day)) {
@@ -342,6 +389,11 @@ internal fun PivotApp(model: LogViewModel, appearance: AppAppearance, dark: Bool
                 message = "Remove ${action.name} from Tasks."
                 button = "Delete"
             }
+            is Confirm.DeleteTaskCategory -> {
+                title = "Delete category?"
+                message = "Tasks in ${action.name} will move to Uncategorized."
+                button = "Delete"
+            }
         }
         ConfirmDialog(title, message, button, onDismiss = { confirm = null }) {
             confirm = null
@@ -352,6 +404,11 @@ internal fun PivotApp(model: LogViewModel, appearance: AppAppearance, dark: Bool
                 }
                 is Confirm.DeleteTask -> {
                     model.write("Task deleted") { deleteTask(action.id) }
+                    sheet = null
+                }
+                is Confirm.DeleteTaskCategory -> {
+                    model.write("Category deleted") { deleteTaskCategory(action.id) }
+                    if (selectedTaskCategory == action.id) selectedTaskCategory = null
                     sheet = null
                 }
             }
@@ -365,6 +422,7 @@ internal fun PivotApp(model: LogViewModel, appearance: AppAppearance, dark: Bool
             onDismiss = { model.pendingBackup.value = null },
         ) {
             selectedHabit = null
+            selectedTaskCategory = null
             model.restore()
         }
     }

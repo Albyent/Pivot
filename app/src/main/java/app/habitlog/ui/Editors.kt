@@ -4,6 +4,7 @@ import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import android.content.Context
 import android.text.format.DateFormat
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -37,11 +38,14 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -50,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import app.habitlog.data.HabitDraft
 import app.habitlog.data.Schedule
 import app.habitlog.data.Task
+import app.habitlog.data.TaskCategory
 import app.habitlog.model.HabitColor
 import app.habitlog.model.HabitHistory
 import app.habitlog.model.HabitIcon
@@ -252,31 +257,77 @@ internal fun EntryEditor(
     }
 }
 
+private enum class TaskEditorPage { Task, Categories, NewCategory }
+
 @Composable
 internal fun TaskEditor(
     task: Task?,
+    categories: List<TaskCategory>,
+    defaultCategoryId: Long?,
     now: Long,
     pickerContext: Context,
-    onSave: (String, Long?) -> Unit,
+    onSave: (String, Long?, Long?) -> Unit,
+    onCreateCategory: (String, (TaskCategory?) -> Unit) -> Unit,
     onDelete: () -> Unit,
 ) {
     var name by rememberSaveable { mutableStateOf(task?.name.orEmpty()) }
     var due by rememberSaveable { mutableStateOf(task?.dueDay) }
-    EditorContent(if (task == null) "New task" else "Edit task") {
-        OutlinedTextField(name, { if (it.length <= 160) name = it }, Modifier.fillMaxWidth(),
-            label = { Text("Task name") }, singleLine = true)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            ActionPill(due?.let { dayLabel(it) } ?: "Add due date", {
-                chooseDate(pickerContext, due ?: now, MIN_DAY, now + 36_525) { due = it }
-            }, icon = Icons.Outlined.CalendarToday)
-            if (due != null) TextButton(onClick = { due = null }) { Text("Clear date") }
+    var categoryId by rememberSaveable { mutableStateOf(if (task == null) defaultCategoryId else task.categoryId) }
+    var createdCategory by remember { mutableStateOf<TaskCategory?>(null) }
+    var page by rememberSaveable { mutableStateOf(TaskEditorPage.Task) }
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val category = categories.find { it.id == categoryId } ?: createdCategory?.takeIf { it.id == categoryId }
+
+    BackHandler(enabled = page != TaskEditorPage.Task) {
+        page = if (page == TaskEditorPage.NewCategory) TaskEditorPage.Categories else TaskEditorPage.Task
+    }
+
+    when (page) {
+        TaskEditorPage.Categories -> TaskCategoryPicker(
+            categories, category?.id, filter = false,
+            onSelect = { categoryId = it; page = TaskEditorPage.Task },
+            onCreate = { page = TaskEditorPage.NewCategory },
+            onBack = { page = TaskEditorPage.Task },
+        )
+        TaskEditorPage.NewCategory -> TaskCategoryForm(
+            categories = categories,
+            category = null,
+            onBack = { page = TaskEditorPage.Categories },
+            onSave = onCreateCategory,
+            onSaved = {
+                createdCategory = it
+                categoryId = it.id
+                page = TaskEditorPage.Task
+            },
+        )
+        TaskEditorPage.Task -> EditorContent(if (task == null) "New task" else "Edit task") {
+            OutlinedTextField(name, { if (it.length <= 160) name = it }, Modifier.fillMaxWidth(),
+                label = { Text("Task name") }, shape = MaterialTheme.shapes.small, singleLine = true)
+            Panel {
+                DetailRow("Category", category?.name ?: "No category", icon = taskCategoryIcon) {
+                    focus.clearFocus(force = true)
+                    keyboard?.hide()
+                    page = TaskEditorPage.Categories
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                ActionPill(due?.let { dayLabel(it) } ?: "Add due date", {
+                    chooseDate(pickerContext, due ?: now, MIN_DAY, now + 36_525) { due = it }
+                }, icon = Icons.Outlined.CalendarToday)
+                if (due != null) TextButton(onClick = { due = null }) { Text("Clear date") }
+            }
+            Button(
+                onClick = { onSave(name, due, category?.id) },
+                enabled = name.isNotBlank(),
+                shape = MaterialTheme.shapes.small,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            ) {
+                Text(if (task == null) "Create task" else "Save changes")
+            }
+            if (task != null) TextButton(onClick = onDelete) { Text("Delete task", color = Ink.danger) }
         }
-        Button(onClick = { onSave(name, due) }, enabled = name.isNotBlank(),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-            Text(if (task == null) "Create task" else "Save changes")
-        }
-        if (task != null) TextButton(onClick = onDelete) { Text("Delete task", color = Ink.danger) }
     }
 }
 

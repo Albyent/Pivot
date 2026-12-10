@@ -13,6 +13,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.core.content.edit
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.Lifecycle
@@ -24,6 +25,7 @@ import androidx.lifecycle.viewModelScope
 import app.habitlog.data.LocalBackup
 import app.habitlog.data.LogRepository
 import app.habitlog.data.LogSnapshot
+import app.habitlog.data.TaskCategory
 import app.habitlog.model.AppAccent
 import app.habitlog.model.AppAppearance
 import app.habitlog.model.ThemeMode
@@ -108,7 +110,12 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-data class Feedback(val text: String, val habitId: Long? = null, val day: Long? = null)
+sealed interface FeedbackAction {
+    data class AddHabitNote(val habitId: Long, val day: Long) : FeedbackAction
+    data class ReopenTask(val taskId: Long) : FeedbackAction
+}
+
+data class Feedback(val text: String, val action: FeedbackAction? = null)
 
 class LogViewModel(private val application: Application) : AndroidViewModel(application) {
     private val repository = LogRepository(application)
@@ -116,6 +123,9 @@ class LogViewModel(private val application: Application) : AndroidViewModel(appl
     val now = MutableStateFlow(today())
     private val selectedAppearance = MutableStateFlow(AppAppearance.load(application))
     val appearance = selectedAppearance.asStateFlow()
+    private val taskPreferences = application.getSharedPreferences("task_view", Application.MODE_PRIVATE)
+    private val completedVisibility = MutableStateFlow(taskPreferences.getBoolean("show_completed", true))
+    val showCompletedTasks = completedVisibility.asStateFlow()
     val requestedHabit = MutableStateFlow<Long?>(null)
     val pendingBackup = MutableStateFlow<LogSnapshot?>(null)
     private val messageChannel = Channel<Feedback>(Channel.BUFFERED)
@@ -135,10 +145,26 @@ class LogViewModel(private val application: Application) : AndroidViewModel(appl
             return@launch
         }
         if (repository.quickCheckIn(id, day)) {
-            messageChannel.send(Feedback("$name checked in", id, day))
+            messageChannel.send(Feedback("$name checked in", FeedbackAction.AddHabitNote(id, day)))
         }
         updateDevice()
     }
+
+    fun setShowCompletedTasks(show: Boolean) {
+        taskPreferences.edit { putBoolean("show_completed", show) }
+        completedVisibility.value = show
+    }
+
+    fun setTaskCompleted(id: Long, completed: Boolean) = launch("Couldn’t update the task.") {
+        if (repository.setTaskCompleted(id, completed) && completed && !completedVisibility.value) {
+            messageChannel.send(Feedback("Task completed", FeedbackAction.ReopenTask(id)))
+        }
+    }
+
+    fun saveTaskCategory(id: Long?, name: String, onResult: (TaskCategory?) -> Unit) =
+        launch("Couldn’t save the category.", onFailure = { onResult(null) }) {
+            onResult(repository.saveTaskCategory(id, name))
+        }
 
     fun message(text: String) {
         messageChannel.trySend(Feedback(text))
@@ -184,7 +210,7 @@ class LogViewModel(private val application: Application) : AndroidViewModel(appl
         }
     }
 
-    private fun launch(failureText: String, operation: suspend () -> Unit) {
+    private fun launch(failureText: String, onFailure: (() -> Unit)? = null, operation: suspend () -> Unit) {
         viewModelScope.launch {
             try {
                 operation()
@@ -192,7 +218,7 @@ class LogViewModel(private val application: Application) : AndroidViewModel(appl
                 throw error
             } catch (error: Exception) {
                 Log.e("Pivot", failureText, error)
-                messageChannel.send(Feedback(failureText))
+                if (onFailure == null) messageChannel.send(Feedback(failureText)) else onFailure()
             }
         }
     }
